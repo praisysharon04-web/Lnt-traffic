@@ -1,0 +1,129 @@
+#include <WiFi.h>
+#include <ThingSpeak.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+// WiFi credentials
+const char* ssid = "YOUR_WIFI_NAME";
+const char* password = "YOUR_WIFI_PASSWORD";
+
+WiFiClient client;
+unsigned long channelID = YOUR_CHANNEL_ID;
+const char* writeAPIKey = "YOUR_WRITE_API_KEY";
+
+// Pins
+#define IR_SENSOR 34
+#define TRIG_PIN 25
+#define ECHO_PIN 26
+
+#define RED_LED 18
+#define YELLOW_LED 19
+#define GREEN_LED 23
+
+int vehicleCount = 0;
+bool lastIRState = HIGH;
+
+long duration;
+float distance;
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(IR_SENSOR, INPUT);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+
+  pinMode(RED_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(WHITE);
+
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println(" Connected!");
+
+  ThingSpeak.begin(client);
+}
+
+float getDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  duration = pulseIn(ECHO_PIN, HIGH);
+  return duration * 0.034 / 2;
+}
+
+void setTrafficLight(int level) {
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(GREEN_LED, LOW);
+
+  if (level == 0) digitalWrite(GREEN_LED, HIGH);
+  else if (level == 1) digitalWrite(YELLOW_LED, HIGH);
+  else digitalWrite(RED_LED, HIGH);
+}
+
+void loop() {
+
+  // Vehicle count
+  bool currentIRState = digitalRead(IR_SENSOR);
+  if (lastIRState == HIGH && currentIRState == LOW) {
+    vehicleCount++;
+    delay(300);
+  }
+  lastIRState = currentIRState;
+
+  // Distance
+  distance = getDistance();
+
+  int congestionLevel;
+
+  if (distance > 50) congestionLevel = 0;        // LOW
+  else if (distance > 20) congestionLevel = 1;   // MEDIUM
+  else congestionLevel = 2;                      // HIGH
+
+  setTrafficLight(congestionLevel);
+
+  // OLED Display
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println("Traffic Monitor");
+  display.print("Vehicles: ");
+  display.println(vehicleCount);
+  display.print("Distance: ");
+  display.println(distance);
+  display.print("Level: ");
+  display.println(congestionLevel);
+  display.display();
+
+  // Send to ThingSpeak
+  ThingSpeak.setField(1, vehicleCount);
+  ThingSpeak.setField(2, distance);
+  ThingSpeak.setField(3, congestionLevel);
+
+  int x = ThingSpeak.writeFields(channelID, writeAPIKey);
+
+  if (x == 200) {
+    Serial.println("Data sent to ThingSpeak");
+  } else {
+    Serial.println("Error sending data");
+  }
+
+  delay(15000); // ThingSpeak allows update every 15 seconds
+}
